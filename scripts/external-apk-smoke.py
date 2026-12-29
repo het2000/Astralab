@@ -27,8 +27,11 @@ class AndroidSmoke(unittest.TestCase):
         # embedded in APKs, workflow inputs, releases, or diagnostic output.
         adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable')
         adb('shell', 'svc', 'wifi', 'enable')
-        adb('shell', 'wm', 'size', 'reset')
-        adb('shell', 'wm', 'density', '180')
+        # Use a realistic phone viewport (480 x 1067 dp). The runner's tiny
+        # default 320 x 640 px profile is not representative of modern phones.
+        adb('shell', 'wm', 'size', '1080x2400')
+        adb('shell', 'wm', 'density', '360')
+        print('Emulator viewport: 1080x2400 px / density 360 (480 dp wide)', flush=True)
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
         deadline = time.monotonic() + 45
@@ -80,8 +83,11 @@ class AndroidSmoke(unittest.TestCase):
         bottom = self.content_bottom(nodes, height)
         start, end = int(bottom * 0.88), int(bottom * 0.30)
         self.assertGreater(start, end, 'No scrollable screen area')
-        adb('shell', 'input', 'swipe', str(width//2), str(start),
-            str(width//2), str(end), '400')
+        # Stay in the content gutter, outside centered form inputs. A drag
+        # starting inside an editor can be consumed as text/cursor selection.
+        x = int(width * 0.95)
+        adb('shell', 'input', 'swipe', str(x), str(start),
+            str(x), str(end), '400')
         time.sleep(0.3)
 
     def visible(self, node, nodes):

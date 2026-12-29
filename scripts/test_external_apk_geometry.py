@@ -45,15 +45,22 @@ class GeometryTests(unittest.TestCase):
         call = self.adb.call_args.args
         self.assertEqual(call[:3], ('shell', 'input', 'swipe'))
         x1, y1, x2, y2 = map(int, call[3:7])
-        self.assertEqual((x1, x2), (160, 160))
+        self.assertEqual((x1, x2), (304, 304))
         self.assertTrue(0 < y2 < y1 < 570)
 
     def test_large_emulator_swipe_scales(self):
         self.adb.return_value = b'Physical size: 1080x1920\n'
         self.case.scroll_content([])
         args = self.adb.call_args.args
-        self.assertEqual((args[3], args[5]), ('540', '540'))
+        self.assertEqual((args[3], args[5]), ('1026', '1026'))
         self.assertTrue(0 < int(args[6]) < int(args[4]) < 1920)
+
+    def test_swipe_avoids_centered_form_editor(self):
+        editor = node('[45,300][275,540]', **{'class': 'android.widget.EditText'})
+        self.case.scroll_content([editor])
+        x = int(self.adb.call_args.args[3])
+        self.assertGreater(x, self.case.bounds(editor)[2])
+        self.assertLess(x, 320)
 
     def test_hidden_or_covered_controls_not_visible(self):
         nav = node('[0,570][320,615]', **{'content-desc': 'Основна навігація'})
