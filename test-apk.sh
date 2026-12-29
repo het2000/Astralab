@@ -76,7 +76,7 @@ if [[ $metadata != completed:success ]]; then
   printf 'GitHub result: %s\n' "${metadata#*:}" >&2
   gh run view "$run" -R "$repo" --log-failed > "$work/errors" 2>/dev/null || true
   # Report only known CI diagnostics; do not echo arbitrary APK/runner output.
-  grep -E 'test_launcher_shows_visible_ui|Ran [0-9]+ tests?|AssertionError: No visible|RuntimeError: adb|UI test gate failed|##\[error\]Process completed with exit code' "$work/errors" | tail -n 12 >&2 || true
+  grep -E 'test_launcher_shows_visible_ui|Ran [0-9]+ tests?|AssertionError: No visible|RuntimeError: adb|sdkmanager: command not found|/dev/kvm.*(No such file|Permission denied)|UI test gate failed|##\[error\]Process completed with exit code' "$work/errors" | tail -n 12 >&2 || true
   gh api "repos/$repo/actions/runs/$run/jobs" --jq '.jobs[].steps[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.conclusion): \(.name)"' >&2 || true
   exit 1
 fi
