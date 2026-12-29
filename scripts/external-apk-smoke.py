@@ -222,7 +222,64 @@ class AndroidSmoke(unittest.TestCase):
         model = os.environ.get('TEST_MODEL') or GROQ_MODEL
         probe('groq', key, model)
         print('Groq HTTP probe passed; preferred model selected for UI', flush=True)
+        self.keyboard_checks_before_secret()
         self.configure_groq_ui(key, model)
+
+    def safe_snapshot(self, label):
+        # Called ONLY before any credential is typed; never a general UI logger.
+        self.assertFalse(getattr(self, 'secret_entered', False))
+        out = TEMP / 'car-keyboard-qa'
+        out.mkdir(exist_ok=True)
+        nodes = self.nodes()
+        geometry = []
+        for n in nodes:
+            if n.get('class') == 'android.widget.EditText' or n.get('focused') == 'true' or 'ПЕРЕВІРИТИ' in n.get('text', ''):
+                geometry.append(dict(bounds=self.bounds(n), focused=n.get('focused'),
+                                     class_name=n.get('class'), password=n.get('password'),
+                                     compare='ПЕРЕВІРИТИ' in n.get('text', '')))
+        ime = adb('shell', 'dumpsys', 'input_method').decode(errors='replace')
+        window = adb('shell', 'dumpsys', 'window', 'windows').decode(errors='replace')
+        # Strict geometry-only extraction: no editor info, text or credentials.
+        lines = [line.strip() for line in window.splitlines()
+                 if any(t in line for t in ('mFrame=', 'mDisplayFrame=', 'mContentFrame=', 'mVisibleFrame=', 'mGivenContentInsets=', 'mGivenVisibleInsets=', 'type=ime', 'type=statusBars', 'type=navigationBars'))]
+        record = dict(viewport=self.viewport(), density=360, nodes=geometry,
+                      ime_shown=('mInputShown=true' in ime or 'isInputViewShown=true' in ime),
+                      window_geometry=lines)
+        (out / (label+'.json')).write_text(json.dumps(record, indent=2))
+        (out / (label+'.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
+        print('Safe pre-secret keyboard snapshot:', label, 'IME shown:', record['ime_shown'], flush=True)
+        return record
+
+    def keyboard_checks_before_secret(self):
+        # Real Android IME from tapped inputs, distinct from a11y text injection.
+        adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1')
+        self.find('Гараж')
+        for index, label in ((0, 'garage-name'), (1, 'garage-time')):
+            fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+            self.tap(fields[index])
+            time.sleep(1)
+            record = self.safe_snapshot(label+'-ime')
+            self.assertTrue(record['ime_shown'], 'Real Android keyboard did not open')
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        self.find('Бій')
+        self.find('Вручну', scroll=True)
+        for index, label in ((0, 'opponent-name'), (1, 'opponent-time')):
+            fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+            self.tap(fields[index])
+            time.sleep(1)
+            record = self.safe_snapshot(label+'-ime')
+            self.assertTrue(record['ime_shown'], 'Real Android keyboard did not open')
+            # Check scroll access with IME still open, without submitting a request.
+            for _ in range(3):
+                if any('ПЕРЕВІРИТИ' in n.get('text', '') and self.visible(n, self.nodes()) for n in self.nodes()):
+                    break
+                self.scroll_content()
+            self.safe_snapshot(label+'-ime-scrolled')
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+            # Return scroll to top before locating the next field.
+            adb('shell', 'input', 'swipe', '1026', '500', '1026', '1800', '350')
+        self.safe_snapshot('battle-ime-hidden')
+        self.find('Гараж')
 
     def configure_groq_ui(self, key, model):
         # Configure the app through real Android UI, without changing its code.
@@ -238,12 +295,15 @@ class AndroidSmoke(unittest.TestCase):
         self.assertTrue(any('API Key (groq)' in n.get('text', '') for n in self.nodes()),
                         'Groq provider was not selected')
         # Password input may expose its hint in text, never output the dump.
+        self.secret_entered = True
         self.enter(self.key_field(), key)
         # Prefer 120b; access is established only by an explicitly authorized probe.
         try:
             self.select_option('Модель groq', model)
         except AssertionError:
             self.fail('Groq model selector unavailable')
+        self.assertTrue(any(model in (n.get('text', '')+' '+n.get('content-desc', '')) for n in self.nodes()), 'Selected model not confirmed in UI')
+        print('Android UI model confirmed:', model, flush=True)
         self.find('ЗБЕРЕГТИ ГАРАЖ', scroll=True)
         self.find('Бій')
         self.find('Вручну', scroll=True)
@@ -263,6 +323,12 @@ class AndroidSmoke(unittest.TestCase):
                 self.assertIn('Audi', text, 'Result does not identify the requested opponent')
                 self.assertIn('BMW', text, 'Result does not identify the configured own car')
                 self.assertRegex(text, r'3[.,]9', 'Fixed own-car time was not preserved')
+                # Battle result contains only synthetic car data, but persist text
+                # only after excluding credentials and password editors entirely.
+                self.assertTrue(key not in text, 'Secret unexpectedly visible in result UI')
+                result_nodes = self.nodes()
+                self.assertFalse(any(n.get('password') == 'true' for n in result_nodes))
+                (TEMP / 'car-keyboard-qa' / 'comparison-result.json').write_text(json.dumps(dict(model=model, visible_result_text=text), ensure_ascii=False, indent=2))
                 print('App comparison UI: result shown for BMW M3 vs Audi RS5; fixed own time 3.9 s', flush=True)
                 return
             time.sleep(3)
