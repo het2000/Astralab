@@ -82,13 +82,22 @@ class AndroidSmoke(unittest.TestCase):
             data=json.dumps({'model': 'openai/gpt-oss-20b',
                 'messages': [{'role': 'user', 'content': 'Reply with exactly OK'}],
                 'max_completion_tokens': 256}).encode(),
-            headers={'Authorization': 'Bearer '+key, 'Content-Type': 'application/json'})
+            headers={'Authorization': 'Bearer '+key, 'Content-Type': 'application/json',
+                     'User-Agent': 'Astralab-QA/1.0'})
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
                 answer = json.load(response)
             self.assertTrue(answer.get('choices'), 'Groq returned no choices')
         except urllib.error.HTTPError as error:
-            self.fail(f'Groq HTTP status {error.code}')
+            body = error.read(8192).decode(errors='replace')
+            reason = 'provider access denied'
+            if '1010' in body or 'cloudflare' in body.lower():
+                reason = 'edge protection rejected the HTTP client'
+            elif 'invalid_api_key' in body:
+                reason = 'invalid_api_key'
+            elif 'model_not_found' in body:
+                reason = 'model_not_found'
+            self.fail(f'Groq HTTP status {error.code}; {reason}')
         except (urllib.error.URLError, TimeoutError):
             self.fail('Groq network request failed')
         print('Groq live request: HTTP 200; model openai/gpt-oss-20b', flush=True)
