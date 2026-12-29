@@ -56,3 +56,15 @@ Keep third-party app JavaScript and APK binaries out of Git; use only an explici
 authorized temporary release for the test, then verify release/tag cleanup.
 Neither these checks nor a passing single comparison constitute a full app,
 provider, vehicle-data-accuracy, security or physical-phone test.
+
+### Verified QA result (2026-12-29)
+
+[Run 52590811000](https://github.com/het2000/Astralab/actions/runs/52590811000)
+completed successfully: **1 real Android UI integration test**, 85.661 s;
+16 offline driver tests and 10 schema tests also passed. The Secret-backed Groq
+probe returned HTTP 200, and the QA-signed input APK showed a BMW M3 / Audi RS5
+comparison with the opponent time left blank and the fixed own-car time of 3.9 s
+preserved. This is one live comparison, not a full validation of vehicle data or
+all app features. Browser tests using mocked responses are separate offline
+checks, not evidence of live provider access. The CI emulator was terminated;
+the temporary APK release and tag were removed after the run.
