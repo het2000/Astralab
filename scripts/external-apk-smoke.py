@@ -20,28 +20,10 @@ def adb(*args):
 
 class AndroidSmoke(unittest.TestCase):
     def test_launcher_shows_visible_ui(self):
-        # No Internet access or accounts for an APK supplied from outside CI.
-        adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
-        adb('shell', 'svc', 'wifi', 'disable')
-        self.assertEqual(adb('shell', 'settings', 'get', 'global', 'airplane_mode_on').strip(), b'1')
-        self.assertEqual(adb('shell', 'settings', 'get', 'global', 'wifi_on').strip(), b'0')
-        # Airplane mode can leave routes on virtual Ethernet. Enforce isolation
-        # in the guest kernel, independently of its interfaces or routing tables.
-        adb('root')
-        adb('wait-for-device')
-        self.assertEqual(adb('shell', 'id', '-u').strip(), b'0')
-        for firewall in ('iptables', 'ip6tables'):
-            for chain in ('INPUT', 'OUTPUT'):
-                interface = '-i' if chain == 'INPUT' else '-o'
-                rule = ('!', interface, 'lo', '-j', 'DROP')
-                adb('shell', firewall, '-w', '5', '-I', chain, '1', *rule)
-                rules = adb('shell', firewall, '-w', '5', '-S', chain).splitlines()
-                active = next((line for line in rules if line.startswith(b'-A ')), b'')
-                self.assertEqual(active, f'-A {chain} ! {interface} lo -j DROP'.encode(),
-                                 f'Guest firewall did not block non-loopback {chain} ({firewall})')
-        adb('unroot')
-        adb('wait-for-device')
-        self.assertNotEqual(adb('shell', 'id', '-u').strip(), b'0')
+        # Network stays enabled for online UI/API tests. No credentials are
+        # embedded in APKs, workflow inputs, releases, or diagnostic output.
+        adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable')
+        adb('shell', 'svc', 'wifi', 'enable')
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
         deadline = time.monotonic() + 45

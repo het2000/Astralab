@@ -39,7 +39,7 @@ cleanup() {
   if (( status != 0 )); then
     printf 'FAIL: APK test or cleanup did not complete successfully\n' >&2
   else
-    printf 'PASS: 1 offline UI smoke test (install, launch, visible UI). Live API was not tested.\n'
+    printf 'PASS: 1 network-enabled UI smoke test (install, launch, visible UI). Live API was not tested.\n'
   fi
   exit "$status"
 }
