@@ -27,7 +27,7 @@ class AndroidSmoke(unittest.TestCase):
         # embedded in APKs, workflow inputs, releases, or diagnostic output.
         adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable')
         adb('shell', 'svc', 'wifi', 'enable')
-        adb('shell', 'wm', 'size', '1080x2400')
+        adb('shell', 'wm', 'size', 'reset')
         adb('shell', 'wm', 'density', '180')
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
@@ -67,6 +67,14 @@ class AndroidSmoke(unittest.TestCase):
             if matches:
                 # HTML select exposes its label, not its selected option.
                 node = next((n for n in matches if n.get('clickable') == 'true'), matches[-1])
+                bounds = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
+                nav = [n for n in self.nodes() if 'Основна навігація' in
+                       (n.get('content-desc', '')+' '+n.get('text', ''))]
+                bottom = int(re.findall(r'\d+', nav[0].get('bounds'))[1]) if nav else 1750
+                if scroll and len(bounds) == 4 and bounds[3] > bottom:
+                    # Accessibility includes controls clipped/covered by sticky navigation.
+                    adb('shell', 'input', 'swipe', '540', '1500', '540', '650', '400')
+                    continue
                 self.tap(node)
                 return
             if scroll:
@@ -75,7 +83,8 @@ class AndroidSmoke(unittest.TestCase):
         key = os.environ.get('TEST_GROQ_KEY', '')
         labels = [(n.get('class', '').split('.')[-1],
                    (n.get('text') or n.get('content-desc') or '')[:160])
-                  for n in self.nodes() if n.get('password') != 'true']
+                  for n in self.nodes() if n.get('password') != 'true'
+                  and n.get('class') != 'android.widget.EditText']
         diagnostic = json.dumps(labels, ensure_ascii=False)
         if key:
             diagnostic = diagnostic.replace(key, '[REDACTED]')
@@ -131,7 +140,10 @@ class AndroidSmoke(unittest.TestCase):
         # Only test data / alphanumeric key; captured subprocess output is never logged.
         self.assertRegex(text, r'^[A-Za-z0-9_ ./+-]+$')
         adb('shell', 'input', 'text', text.replace(' ', '%s'))
-        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        # BACK with no IME visible exits the activity instead of hiding a keyboard.
+        ime = adb('shell', 'dumpsys', 'input_method').decode(errors='replace')
+        if 'mInputShown=true' in ime or 'isInputViewShown=true' in ime:
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
     def run_groq_checks(self):
         key = os.environ['TEST_GROQ_KEY']
