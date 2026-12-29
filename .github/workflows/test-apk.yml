@@ -1,0 +1,54 @@
+name: External APK smoke test
+run-name: External APK ${{ inputs.release }}
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Temporary APK release tag
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: external-apk-${{ inputs.release }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download APK and inspect manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RELEASE" =~ ^qa-apk-[0-9a-f]{32}$ ]]
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern input.apk --dir "$RUNNER_TEMP"
+          sdkmanager 'build-tools;35.0.0' > /dev/null
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify "$RUNNER_TEMP/input.apk" > /dev/null
+          package=$("$tools/aapt" dump badging "$RUNNER_TEMP/input.apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]
+          printf 'APK_PACKAGE=%s\n' "$package" >> "$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 660 /dev/kvm
+      - name: Run external APK UI smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
+          script: python3 scripts/external-apk-smoke.py
+      - name: Verify actual UI test count
+        run: python3 scripts/verify-ui-report.py "$RUNNER_TEMP/external-apk-ui.json" | tee -a "$GITHUB_STEP_SUMMARY"
