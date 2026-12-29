@@ -60,10 +60,13 @@ class AndroidSmoke(unittest.TestCase):
 
     def find(self, label, scroll=False):
         for attempt in range(7 if scroll else 1):
-            for node in self.nodes():
-                if label in node.get('text', '') or label in node.get('content-desc', ''):
-                    self.tap(node)
-                    return
+            matches = [node for node in self.nodes()
+                       if label in node.get('text', '') or label in node.get('content-desc', '')]
+            if matches:
+                # HTML select exposes its label, not its selected option.
+                node = next((n for n in matches if n.get('clickable') == 'true'), matches[-1])
+                self.tap(node)
+                return
             if scroll:
                 adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
         # Accessibility labels only, scrub the exact credential before logging.
@@ -121,17 +124,16 @@ class AndroidSmoke(unittest.TestCase):
         self.enter(editable[0], 'BMW M3 Competition 2024 3.0 automatic')
         editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         self.enter(editable[1], '3.9')
-        self.find('Gemini', scroll=True)
+        self.find('Провайдер ШІ', scroll=True)
         self.find('Groq', scroll=True)
         # Password input may expose its hint in text, never output the dump.
-        self.find('Вставте ключ API', scroll=True)
         fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText'
                   and (n.get('password') == 'true' or 'ключ' in n.get('text', '').lower())]
         self.assertTrue(fields, 'API key input unavailable')
         self.enter(fields[0], key)
         # Select an available model instead of the app default 120b.
         try:
-            self.find('openai/gpt-oss-120b', scroll=True)
+            self.find('Модель groq', scroll=True)
             self.find('openai/gpt-oss-20b', scroll=True)
         except AssertionError:
             self.fail('Groq model selector unavailable')
