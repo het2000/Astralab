@@ -66,6 +66,15 @@ class AndroidSmoke(unittest.TestCase):
                     return
             if scroll:
                 adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
+        # Accessibility labels only, scrub the exact credential before logging.
+        key = os.environ.get('TEST_GROQ_KEY', '')
+        labels = [(n.get('class', '').split('.')[-1],
+                   (n.get('text') or n.get('content-desc') or '')[:160])
+                  for n in self.nodes() if n.get('password') != 'true']
+        diagnostic = json.dumps(labels, ensure_ascii=False)
+        if key:
+            diagnostic = diagnostic.replace(key, '[REDACTED]')
+        print('UI labels: '+diagnostic, flush=True)
         self.fail(f'UI control not found: {label}')
 
     def enter(self, node, text):
@@ -112,7 +121,7 @@ class AndroidSmoke(unittest.TestCase):
         self.enter(editable[0], 'BMW M3 Competition 2024 3.0 automatic')
         editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         self.enter(editable[1], '3.9')
-        self.find('Google Gemini', scroll=True)
+        self.find('Gemini', scroll=True)
         self.find('Groq', scroll=True)
         # Password input may expose its hint in text, never output the dump.
         self.find('Вставте ключ API', scroll=True)
