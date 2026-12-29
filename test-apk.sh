@@ -4,10 +4,18 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 repo=het2000/Astralab
 workflow=test-apk.yml
 apk=${1:-}
-if (( $# < 1 || $# > 2 )) || [[ ! -f $apk || ! -s $apk || $apk != *.apk ]]; then
-  echo 'Usage: ./test-apk.sh FILE.apk [APPROVED_TEST_KEY_FILE]' >&2
+if (( $# < 1 || $# > 2 )) || [[ ! -f $apk || ! -s $apk || $apk != *.apk ]] ||
+   { (( $# == 2 )) && [[ $2 != --allow-public-apk ]]; }; then
+  echo 'Usage: ./test-apk.sh FILE.apk [--allow-public-apk] (Groq key: Actions Secret only)' >&2
   exit 2
 fi
+visibility=$(gh repo view "$repo" --json visibility --jq .visibility)
+if [[ "$visibility" != PRIVATE && ${2:-} != --allow-public-apk ]]; then
+  echo 'STOP: repository is public; an APK release would be publicly downloadable.' >&2
+  echo 'Use --allow-public-apk only for an APK explicitly approved for public distribution.' >&2
+  exit 2
+fi
+umask 077
 work=$(mktemp -d)
 tag=qa-apk-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 created=0
@@ -51,23 +59,9 @@ cp -- "$apk" "$work/input.apk"
 created=1
 gh release create "$tag" "$work/input.apk" -R "$repo" --target main \
   --prerelease --latest=false --title "Temporary APK smoke test: $tag" \
-  --notes 'Temporary private asset; removed by test-apk.sh.' >/dev/null
-# Approved temporary test key is sent through stdin, never CLI argv or logs.
-# This opt-in mode retains it in GitHub dispatch metadata; revoke after use.
-python3 - "$tag" "${2:-}" <<'PY' | gh workflow run "$workflow" -R "$repo" --ref main --json >/dev/null
-import json
-from pathlib import Path
-import re
-import sys
-payload = {'release': sys.argv[1]}
-if sys.argv[2]:
-    content = Path(sys.argv[2]).read_text(encoding='utf-8-sig')
-    match = re.search(r'\bgsk_[A-Za-z0-9]+', content)
-    if not match:
-        raise SystemExit('No Groq test key found in the supplied file')
-    payload['groq_key'] = match.group(0)
-print(json.dumps(payload))
-PY
+  --notes 'Temporary APK asset; visibility matches repository; removed by test-apk.sh.' >/dev/null
+# No credential files or dispatch inputs: the workflow uses GROQ_API_KEY Secret.
+gh workflow run "$workflow" -R "$repo" --ref main -f "release=$tag" >/dev/null
 printf 'Started external APK smoke test (%s); waiting for GitHub Actions.\n' "$tag"
 
 # gh run watch on the installed CLI requires checks:read, unavailable for a

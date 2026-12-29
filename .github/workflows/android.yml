@@ -26,6 +26,8 @@ jobs:
     env:
       APP: ${{ inputs.app }}
     steps:
+      - name: Report runner resources
+        run: nproc && free -h
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -41,11 +43,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Verify x64 runner and expose preinstalled Android SDK
+        id: sdk
         run: |
           printf 'Runner: %s / %s / %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(uname -m)"
           [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && $(uname -m) == x86_64 ]]
           test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          printf 'system-image=%s/system-images/android-35/google_apis/x86_64\n' "$ANDROID_HOME" >> "$GITHUB_OUTPUT"
       - name: Install Android build dependencies
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build debug APK
@@ -56,14 +60,51 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           sudo chmod 660 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
+      # Save only the pristine snapshot, never an AVD after tests.
+      - name: Restore clean Android image and AVD
+        id: avd-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.system-image }}
+            ~/.android/avd/astralab-api35.avd
+            ~/.android/avd/astralab-api35.ini
+          key: android-clean-${{ runner.os }}-${{ runner.arch }}-api35-google-apis-x86_64-4cpu-4096m-v1
+      - name: Create pristine AVD snapshot on cache miss
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: astralab-api35
+          force-avd-creation: false
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -cores 4 -memory 4096 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
+          script: echo 'Pristine emulator ready; no app or credentials loaded'
+      - name: Save pristine image and AVD before tests
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.system-image }}
+            ~/.android/avd/astralab-api35.avd
+            ~/.android/avd/astralab-api35.ini
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
       - name: Run UI test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
+          avd-name: astralab-api35
+          force-avd-creation: false
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
+          emulator-options: -cores 4 -memory 4096 -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim -accel on
           script: python3 "apps/$APP/ui-test.py" "build/$APP.apk" "build/$APP-ui.json"
       - name: Verify actual UI test count
         run: python3 scripts/verify-ui-report.py "build/$APP-ui.json" | tee -a "$GITHUB_STEP_SUMMARY"

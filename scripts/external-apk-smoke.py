@@ -79,16 +79,7 @@ class AndroidSmoke(unittest.TestCase):
                 return
             if scroll:
                 adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
-        # Accessibility labels only, scrub the exact credential before logging.
-        key = os.environ.get('TEST_GROQ_KEY', '')
-        labels = [(n.get('class', '').split('.')[-1],
-                   (n.get('text') or n.get('content-desc') or '')[:160])
-                  for n in self.nodes() if n.get('password') != 'true'
-                  and n.get('class') != 'android.widget.EditText']
-        diagnostic = json.dumps(labels, ensure_ascii=False)
-        if key:
-            diagnostic = diagnostic.replace(key, '[REDACTED]')
-        print('UI labels: '+diagnostic, flush=True)
+        # Public logs must not include arbitrary UI text, input values, or dumps.
         self.fail(f'UI control not found: {label}')
 
     def select_option(self, label, option):
@@ -117,12 +108,6 @@ class AndroidSmoke(unittest.TestCase):
                 if options:
                     self.tap(options[-1])
                     return
-                # Capture only the credential-free provider chooser for diagnosis.
-                if label == 'Провайдер ШІ':
-                    diagnostic = [(n.get('class'), n.get('text'), n.get('content-desc'),
-                                   n.get('bounds'), n.get('focused')) for n in self.nodes()]
-                    print('Provider chooser nodes: '+json.dumps(diagnostic, ensure_ascii=False), flush=True)
-                    (TEMP / 'provider-chooser.png').write_bytes(adb('exec-out', 'screencap', '-p'))
                 # Native HTML select can be navigated through Android keyboard
                 # events even when its option rows have no accessibility nodes.
                 for _ in range(1 if option == 'Groq' else 2):
@@ -211,7 +196,6 @@ class AndroidSmoke(unittest.TestCase):
             if 'РЕЗУЛЬТАТ ПОРІВНЯННЯ' in text.upper():
                 self.assertIn('Audi', text, 'Result does not identify the requested opponent')
                 print('App comparison UI: result shown for BMW M3 vs Audi RS5', flush=True)
-                print('Result text: '+text.replace(key, '[REDACTED]')[:2400], flush=True)
                 return
             time.sleep(3)
         self.fail('App did not show a comparison result within 90 seconds')

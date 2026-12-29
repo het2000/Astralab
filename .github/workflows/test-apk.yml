@@ -7,10 +7,6 @@ on:
         description: Temporary APK release tag
         required: true
         type: string
-      groq_key:
-        description: Temporary test key (revoke after test; stored in dispatch metadata)
-        required: false
-        type: string
 permissions:
   contents: read
 concurrency:
@@ -24,20 +20,25 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Mask approved temporary test credential
+      - name: Report runner resources
+        run: nproc && free -h
+      - name: Verify Groq secret is configured
         env:
-          TEST_KEY: ${{ inputs.groq_key }}
+          TEST_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
-          if [[ -n "$TEST_KEY" ]]; then printf '::add-mask::%s\n' "$TEST_KEY"; fi
+          if [[ -z "$TEST_KEY" ]]; then echo 'GROQ_API_KEY secret is missing' >&2; exit 1; fi
+          printf '::add-mask::%s\n' "$TEST_KEY"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Verify x64 runner and expose preinstalled Android SDK
+        id: sdk
         run: |
           printf 'Runner: %s / %s / %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(uname -m)"
           [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && $(uname -m) == x86_64 ]]
           test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          printf 'system-image=%s/system-images/android-35/google_apis/x86_64\n' "$ANDROID_HOME" >> "$GITHUB_OUTPUT"
       - name: Download APK and inspect manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,24 +57,53 @@ jobs:
           test -c /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           sudo chmod 660 /dev/kvm
-      - name: Run external APK UI smoke test
-        env:
-          TEST_GROQ_KEY: ${{ inputs.groq_key }}
+      # Cache only a pristine AVD before installing any APK or supplying credentials.
+      - name: Restore clean Android image and AVD
+        id: avd-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.system-image }}
+            ~/.android/avd/astralab-api35.avd
+            ~/.android/avd/astralab-api35.ini
+          key: android-clean-${{ runner.os }}-${{ runner.arch }}-api35-google-apis-x86_64-4cpu-4096m-v1
+      - name: Create pristine AVD snapshot on cache miss
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
+          avd-name: astralab-api35
+          force-avd-creation: false
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
+          emulator-options: -cores 4 -memory 4096 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
+          script: echo 'Pristine emulator ready; no app or credentials loaded'
+      - name: Save pristine image and AVD before tests
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.sdk.outputs.system-image }}
+            ~/.android/avd/astralab-api35.avd
+            ~/.android/avd/astralab-api35.ini
+          key: ${{ steps.avd-cache.outputs.cache-primary-key }}
+      - name: Run external APK UI smoke test
+        env:
+          TEST_GROQ_KEY: ${{ secrets.GROQ_API_KEY }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: astralab-api35
+          force-avd-creation: false
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -cores 4 -memory 4096 -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim -accel on
           script: python3 scripts/external-apk-smoke.py
       - name: Verify actual UI test count
         run: python3 scripts/verify-ui-report.py "$RUNNER_TEMP/external-apk-ui.json" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Save credential-free provider chooser diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: provider-chooser
-          path: ${{ runner.temp }}/provider-chooser.png
-          if-no-files-found: ignore
-          retention-days: 3
