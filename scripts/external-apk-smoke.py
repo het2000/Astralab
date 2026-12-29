@@ -39,13 +39,14 @@ class AndroidSmoke(unittest.TestCase):
                 root = ET.fromstring(adb('exec-out', 'cat', DUMP))
                 if any(n.get('package') == PACKAGE and (n.get('text') or n.get('content-desc'))
                        for n in root.iter('node')):
-                    if os.environ.get('TEST_GROQ_KEY'):
-                        self.run_groq_checks()
-                    return
+                    break
             except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
                 pass
             time.sleep(2)
-        self.fail('No visible text or accessibility label from the app after launch')
+        else:
+            self.fail('No visible text or accessibility label from the app after launch')
+        if os.environ.get('TEST_GROQ_KEY'):
+            self.run_groq_checks()
 
     def nodes(self):
         adb('shell', 'uiautomator', 'dump', DUMP)
@@ -55,6 +56,7 @@ class AndroidSmoke(unittest.TestCase):
         bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
         self.assertIsNotNone(bounds, 'UI control has no bounds')
         x1, y1, x2, y2 = map(int, bounds.groups())
+        self.assertTrue(x2 > x1 and y2 > y1, 'UI control has empty bounds')
         adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
         time.sleep(0.5)
 
@@ -79,6 +81,36 @@ class AndroidSmoke(unittest.TestCase):
             diagnostic = diagnostic.replace(key, '[REDACTED]')
         print('UI labels: '+diagnostic, flush=True)
         self.fail(f'UI control not found: {label}')
+
+    def select_option(self, label, option):
+        # A WebView select has the same accessible name as its label. Choose
+        # the View control, not the preceding TextView label.
+        for attempt in range(8):
+            controls = [n for n in self.nodes()
+                        if (n.get('text') == label or n.get('content-desc') == label)
+                        and n.get('class') != 'android.widget.TextView'
+                        and n.get('bounds') not in ('', '[0,0][0,0]')]
+            if controls:
+                control = controls[-1]
+                print('Select control:', label, control.get('class'),
+                      control.get('bounds'), 'clickable='+str(control.get('clickable')), flush=True)
+                self.tap(control)
+                options = [n for n in self.nodes()
+                           if option in (n.get('text', '')+' '+n.get('content-desc', ''))]
+                if options:
+                    self.tap(options[-1])
+                    return
+                # Some WebView builds expose focus but do not open the select
+                # until SPACE/DPAD_CENTER. This still uses real Android input.
+                adb('shell', 'input', 'keyevent', 'KEYCODE_SPACE')
+                options = [n for n in self.nodes()
+                           if option in (n.get('text', '')+' '+n.get('content-desc', ''))]
+                if options:
+                    self.tap(options[-1])
+                    return
+                self.fail('Select did not expose options: '+label)
+            adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
+        self.fail('Select control unavailable: '+label)
 
     def enter(self, node, text):
         self.tap(node)
@@ -124,31 +156,38 @@ class AndroidSmoke(unittest.TestCase):
         self.enter(editable[0], 'BMW M3 Competition 2024 3.0 automatic')
         editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         self.enter(editable[1], '3.9')
-        self.find('Провайдер ШІ', scroll=True)
-        self.find('Groq', scroll=True)
+        self.select_option('Провайдер ШІ', 'Groq')
+        self.assertTrue(any('API Key (groq)' in n.get('text', '') for n in self.nodes()),
+                        'Groq provider was not selected')
         # Password input may expose its hint in text, never output the dump.
         fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText'
-                  and (n.get('password') == 'true' or 'ключ' in n.get('text', '').lower())]
+                  and (n.get('password') == 'true' or 'API Key' in n.get('text', ''))]
         self.assertTrue(fields, 'API key input unavailable')
         self.enter(fields[0], key)
         # Select an available model instead of the app default 120b.
         try:
-            self.find('Модель groq', scroll=True)
-            self.find('openai/gpt-oss-20b', scroll=True)
+            self.select_option('Модель groq', 'openai/gpt-oss-20b')
         except AssertionError:
             self.fail('Groq model selector unavailable')
         self.find('ЗБЕРЕГТИ ГАРАЖ', scroll=True)
-        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        self.find('Бій')
         self.find('Вручну', scroll=True)
         fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         self.assertTrue(fields, 'Opponent field unavailable')
         self.enter(fields[0], 'Audi RS5 Sportback 2024 2.9 automatic')
-        self.find('Порівняти вручну', scroll=True)
+        fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+        self.assertGreaterEqual(len(fields), 2, 'Optional opponent time field unavailable')
+        self.assertIn(fields[1].get('text', ''), ('', 'Залиште порожнім для оцінки ШІ'),
+                      'Opponent time must remain blank to require a live API lookup')
+        print('App configured: Groq / openai/gpt-oss-20b; opponent time blank', flush=True)
+        self.find('ПЕРЕВІРИТИ 0–100', scroll=True)
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             text = ' '.join(n.get('text', '') for n in self.nodes())
             if 'РЕЗУЛЬТАТ ПОРІВНЯННЯ' in text.upper():
+                self.assertIn('Audi', text, 'Result does not identify the requested opponent')
                 print('App comparison UI: result shown for BMW M3 vs Audi RS5', flush=True)
+                print('Result text: '+text.replace(key, '[REDACTED]')[:2400], flush=True)
                 return
             time.sleep(3)
         self.fail('App did not show a comparison result within 90 seconds')
