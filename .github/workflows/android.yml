@@ -40,7 +40,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Verify x64 runner and expose preinstalled Android SDK
+        run: |
+          printf 'Runner: %s / %s / %s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$(uname -m)"
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && $(uname -m) == x86_64 ]]
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
       - name: Install Android build dependencies
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build debug APK
