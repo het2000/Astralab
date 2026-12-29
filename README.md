@@ -68,3 +68,21 @@ preserved. This is one live comparison, not a full validation of vehicle data or
 all app features. Browser tests using mocked responses are separate offline
 checks, not evidence of live provider access. The CI emulator was terminated;
 the temporary APK release and tag were removed after the run.
+
+### Local browser edge regressions (mocked API only)
+
+`scripts/test_car_browser_edges.py` accepts a private, user-provided QA web
+extraction; no third-party app source or APK is included here. With Playwright
+and its Chromium browser already available:
+
+```sh
+python3 scripts/test_car_browser_edges.py /path/to/private/qa-web-root
+```
+
+Six scenario groups cover blank/whitespace car inputs; invalid/boundary/empty
+and comma/dot times; switching Google search off and returning to Groq;
+HTTP 401/429/500; malformed outer/inner JSON and invalid field types; manual-time
+confirmation, comparison and reload persistence. External traffic is intercepted
+at browser-context level; only mocked Groq responses are supplied and all other
+external requests are blocked and fail the test. This is browser QA, not Android,
+live API, arbitrary-car-name validation, or evidence of vehicle-data accuracy.
