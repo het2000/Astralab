@@ -27,6 +27,20 @@ class GeometryTests(unittest.TestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
 
+    def test_snapshot_forbidden_after_secret_entry(self):
+        self.case.secret_entered = True
+        with self.assertRaises(AssertionError):
+            self.case.safe_snapshot('forbidden')
+        self.adb.assert_not_called()
+
+    def test_blur_uses_tab_without_back_when_ime_already_hidden(self):
+        editor = node('[0,0][100,100]', **{'focused': 'true', 'class': 'android.widget.EditText'})
+        button = node('[0,0][100,100]', **{'focused': 'true', 'class': 'android.widget.Button'})
+        with patch.object(self.case, 'nodes', side_effect=[[editor], [button]]):
+            self.case.hide_and_blur_test_input()
+        self.assertIn(('shell', 'input', 'keyevent', 'KEYCODE_TAB'), [c.args for c in self.adb.call_args_list])
+        self.assertNotIn(('shell', 'input', 'keyevent', 'KEYCODE_BACK'), [c.args for c in self.adb.call_args_list])
+
     def test_physical_viewport(self):
         self.assertEqual(self.case.viewport(), (320, 640))
 
