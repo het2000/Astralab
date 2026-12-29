@@ -1,7 +1,10 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import urllib.request
+import urllib.error
 import time
 import unittest
 import xml.etree.ElementTree as ET
@@ -34,11 +37,99 @@ class AndroidSmoke(unittest.TestCase):
                 root = ET.fromstring(adb('exec-out', 'cat', DUMP))
                 if any(n.get('package') == PACKAGE and (n.get('text') or n.get('content-desc'))
                        for n in root.iter('node')):
+                    if os.environ.get('TEST_GROQ_KEY'):
+                        self.run_groq_checks()
                     return
             except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
                 pass
             time.sleep(2)
         self.fail('No visible text or accessibility label from the app after launch')
+
+    def nodes(self):
+        adb('shell', 'uiautomator', 'dump', DUMP)
+        return list(ET.fromstring(adb('exec-out', 'cat', DUMP)).iter('node'))
+
+    def tap(self, node):
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        self.assertIsNotNone(bounds, 'UI control has no bounds')
+        x1, y1, x2, y2 = map(int, bounds.groups())
+        adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+        time.sleep(0.5)
+
+    def find(self, label, scroll=False):
+        for attempt in range(7 if scroll else 1):
+            for node in self.nodes():
+                if label in node.get('text', '') or label in node.get('content-desc', ''):
+                    self.tap(node)
+                    return
+            if scroll:
+                adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
+        self.fail(f'UI control not found: {label}')
+
+    def enter(self, node, text):
+        self.tap(node)
+        adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
+        adb('shell', 'input', 'keyevent', '--longpress', 'KEYCODE_DEL')
+        # Only test data / alphanumeric key; captured subprocess output is never logged.
+        self.assertRegex(text, r'^[A-Za-z0-9_ ./+-]+$')
+        adb('shell', 'input', 'text', text.replace(' ', '%s'))
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+
+    def run_groq_checks(self):
+        key = os.environ['TEST_GROQ_KEY']
+        request = urllib.request.Request(
+            'https://api.groq.com/openai/v1/chat/completions',
+            data=json.dumps({'model': 'openai/gpt-oss-20b',
+                'messages': [{'role': 'user', 'content': 'Reply with exactly OK'}],
+                'max_completion_tokens': 256}).encode(),
+            headers={'Authorization': 'Bearer '+key, 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                answer = json.load(response)
+            self.assertTrue(answer.get('choices'), 'Groq returned no choices')
+        except urllib.error.HTTPError as error:
+            self.fail(f'Groq HTTP status {error.code}')
+        except (urllib.error.URLError, TimeoutError):
+            self.fail('Groq network request failed')
+        print('Groq live request: HTTP 200; model openai/gpt-oss-20b', flush=True)
+        # Configure the app through real Android UI, without changing its code.
+        editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+        if not editable:
+            self.find('Гараж')
+            editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+        self.assertGreaterEqual(len(editable), 2, 'Garage editable fields unavailable')
+        self.enter(editable[0], 'BMW M3 Competition 2024 3.0 automatic')
+        editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+        self.enter(editable[1], '3.9')
+        self.find('Google Gemini', scroll=True)
+        self.find('Groq', scroll=True)
+        # Password input may expose its hint in text, never output the dump.
+        self.find('Вставте ключ API', scroll=True)
+        fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText'
+                  and (n.get('password') == 'true' or 'ключ' in n.get('text', '').lower())]
+        self.assertTrue(fields, 'API key input unavailable')
+        self.enter(fields[0], key)
+        # Select an available model instead of the app default 120b.
+        try:
+            self.find('openai/gpt-oss-120b', scroll=True)
+            self.find('openai/gpt-oss-20b', scroll=True)
+        except AssertionError:
+            self.fail('Groq model selector unavailable')
+        self.find('ЗБЕРЕГТИ ГАРАЖ', scroll=True)
+        adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        self.find('Вручну', scroll=True)
+        fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
+        self.assertTrue(fields, 'Opponent field unavailable')
+        self.enter(fields[0], 'Audi RS5 Sportback 2024 2.9 automatic')
+        self.find('Порівняти вручну', scroll=True)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            text = ' '.join(n.get('text', '') for n in self.nodes())
+            if 'РЕЗУЛЬТАТ ПОРІВНЯННЯ' in text.upper():
+                print('App comparison UI: result shown for BMW M3 vs Audi RS5', flush=True)
+                return
+            time.sleep(3)
+        self.fail('App did not show a comparison result within 90 seconds')
 
 
 if __name__ == '__main__':

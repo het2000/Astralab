@@ -7,6 +7,10 @@ on:
         description: Temporary APK release tag
         required: true
         type: string
+      groq_key:
+        description: Temporary test key (revoke after test; stored in dispatch metadata)
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -20,6 +24,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Mask approved temporary test credential
+        env:
+          TEST_KEY: ${{ inputs.groq_key }}
+        run: |
+          if [[ -n "$TEST_KEY" ]]; then printf '::add-mask::%s\n' "$TEST_KEY"; fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -48,6 +57,8 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           sudo chmod 660 /dev/kvm
       - name: Run external APK UI smoke test
+        env:
+          TEST_GROQ_KEY: ${{ inputs.groq_key }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

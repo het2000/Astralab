@@ -4,8 +4,8 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1
 repo=het2000/Astralab
 workflow=test-apk.yml
 apk=${1:-}
-if (( $# != 1 )) || [[ ! -f $apk || ! -s $apk || $apk != *.apk ]]; then
-  echo 'Usage: ./test-apk.sh FILE.apk' >&2
+if (( $# < 1 || $# > 2 )) || [[ ! -f $apk || ! -s $apk || $apk != *.apk ]]; then
+  echo 'Usage: ./test-apk.sh FILE.apk [APPROVED_TEST_KEY_FILE]' >&2
   exit 2
 fi
 work=$(mktemp -d)
@@ -39,7 +39,7 @@ cleanup() {
   if (( status != 0 )); then
     printf 'FAIL: APK test or cleanup did not complete successfully\n' >&2
   else
-    printf 'PASS: 1 network-enabled UI smoke test (install, launch, visible UI). Live API was not tested.\n'
+    printf 'PASS: workflow UI checks and actual test-count gate passed. See run summary for scope.\n'
   fi
   exit "$status"
 }
@@ -52,7 +52,22 @@ created=1
 gh release create "$tag" "$work/input.apk" -R "$repo" --target main \
   --prerelease --latest=false --title "Temporary APK smoke test: $tag" \
   --notes 'Temporary private asset; removed by test-apk.sh.' >/dev/null
-gh workflow run "$workflow" -R "$repo" --ref main -f "release=$tag" >/dev/null
+# Approved temporary test key is sent through stdin, never CLI argv or logs.
+# This opt-in mode retains it in GitHub dispatch metadata; revoke after use.
+python3 - "$tag" "${2:-}" <<'PY' | gh workflow run "$workflow" -R "$repo" --ref main --json >/dev/null
+import json
+from pathlib import Path
+import re
+import sys
+payload = {'release': sys.argv[1]}
+if sys.argv[2]:
+    content = Path(sys.argv[2]).read_text(encoding='utf-8-sig')
+    match = re.search(r'\bgsk_[A-Za-z0-9]+', content)
+    if not match:
+        raise SystemExit('No Groq test key found in the supplied file')
+    payload['groq_key'] = match.group(0)
+print(json.dumps(payload))
+PY
 printf 'Started external APK smoke test (%s); waiting for GitHub Actions.\n' "$tag"
 
 # gh run watch on the installed CLI requires checks:read, unavailable for a
