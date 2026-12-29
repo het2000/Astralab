@@ -83,6 +83,18 @@ class GeometryTests(unittest.TestCase):
         scroll.assert_called_once()
         tap.assert_called_once_with(visible)
 
+    def test_keyboard_fallback_taps_only_identified_visible_target(self):
+        target = node('[16,300][304,340]', text='CHECK', clickable='true')
+        with patch.object(self.case, 'nodes', side_effect=[[]] * 12 + [[target]]), \
+                patch.object(self.case, 'scroll_content'), \
+                patch.object(self.case, 'tap') as tap:
+            self.case.find('CHECK', scroll=True, keyboard=True)
+        tap.assert_called_once_with(target)
+        self.assertIn(('shell', 'input', 'keyevent', 'KEYCODE_TAB'),
+                      [call.args for call in self.adb.call_args_list])
+        self.assertNotIn(('shell', 'input', 'keyevent', 'KEYCODE_ENTER'),
+                         [call.args for call in self.adb.call_args_list])
+
     def test_failure_diagnostics_do_not_print_input_values(self):
         import io
         secret_field = node('[16,200][304,240]', text='do-not-log-this-test-value')

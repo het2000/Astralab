@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: external-apk-${{ inputs.release }}
+  group: external-apk-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   smoke:
@@ -31,8 +31,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run offline UI driver regression tests
-        run: python3 scripts/test_external_apk_geometry.py
+      - name: Run offline UI driver and schema regression tests
+        run: |
+          python3 scripts/test_external_apk_geometry.py
+          node --test scripts/test_llm_json_schema.js
       - name: Verify x64 runner and expose preinstalled Android SDK
         id: sdk
         run: |

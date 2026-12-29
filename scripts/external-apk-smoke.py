@@ -103,7 +103,7 @@ class AndroidSmoke(unittest.TestCase):
         adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
         time.sleep(0.5)
 
-    def find(self, label, scroll=False):
+    def find(self, label, scroll=False, keyboard=False):
         for attempt in range(12 if scroll else 1):
             nodes = self.nodes()
             matches = [node for node in nodes
@@ -116,6 +116,19 @@ class AndroidSmoke(unittest.TestCase):
                 return
             if scroll:
                 self.scroll_content(nodes)
+        if keyboard:
+            # WebView can retain focus on an input after the IME closes.
+            # TAB uses normal browser focus/scroll behavior; never activate an
+            # unknown focused control or inject JavaScript into the app.
+            for _ in range(8):
+                adb('shell', 'input', 'keyevent', 'KEYCODE_TAB')
+                nodes = self.nodes()
+                matches = [n for n in nodes
+                           if (label in n.get('text', '') or label in n.get('content-desc', ''))
+                           and n.get('clickable') == 'true' and self.visible(n, nodes)]
+                if matches:
+                    self.tap(matches[-1])
+                    return
         # Whitelist geometry only: never print UI text, input values or dumps.
         token = label.split()[0].casefold()
         diagnostics = []
@@ -240,13 +253,15 @@ class AndroidSmoke(unittest.TestCase):
         self.assertIn(fields[1].get('text', ''), ('', 'Залиште порожнім для оцінки ШІ'),
                       'Opponent time must remain blank to require a live API lookup')
         print('App configured: Groq / openai/gpt-oss-20b; opponent time blank', flush=True)
-        self.find('ПЕРЕВІРИТИ 0–100', scroll=True)
+        self.find('ПЕРЕВІРИТИ 0–100', scroll=True, keyboard=True)
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             text = ' '.join(n.get('text', '') for n in self.nodes())
             if 'РЕЗУЛЬТАТ ПОРІВНЯННЯ' in text.upper():
                 self.assertIn('Audi', text, 'Result does not identify the requested opponent')
-                print('App comparison UI: result shown for BMW M3 vs Audi RS5', flush=True)
+                self.assertIn('BMW', text, 'Result does not identify the configured own car')
+                self.assertRegex(text, r'3[.,]9', 'Fixed own-car time was not preserved')
+                print('App comparison UI: result shown for BMW M3 vs Audi RS5; fixed own time 3.9 s', flush=True)
                 return
             time.sleep(3)
         self.fail('App did not show a comparison result within 90 seconds')
