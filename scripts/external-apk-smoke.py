@@ -27,6 +27,8 @@ class AndroidSmoke(unittest.TestCase):
         # embedded in APKs, workflow inputs, releases, or diagnostic output.
         adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'disable')
         adb('shell', 'svc', 'wifi', 'enable')
+        adb('shell', 'wm', 'size', '1080x2400')
+        adb('shell', 'wm', 'density', '180')
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
         deadline = time.monotonic() + 45
@@ -103,7 +105,7 @@ class AndroidSmoke(unittest.TestCase):
         print('Groq live request: HTTP 200; model openai/gpt-oss-20b', flush=True)
         # Configure the app through real Android UI, without changing its code.
         editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
-        if not editable:
+        if not any('Volkswagen' in n.get('text', '') for n in editable):
             self.find('Гараж')
             editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         self.assertGreaterEqual(len(editable), 2, 'Garage editable fields unavailable')
