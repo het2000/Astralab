@@ -1,0 +1,78 @@
+name: Android APK and UI tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: App folder name under apps/
+        required: true
+        default: astra-android-smoke
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.app }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fast source checks
+        run: |
+          [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]
+          test -f "apps/$APP/AndroidManifest.xml"
+          test -d "apps/$APP/src"
+          bash -n scripts/build-apk.sh
+          python3 -m py_compile "apps/$APP/ui-test.py" scripts/verify-ui-report.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android build dependencies
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build debug APK
+        run: bash scripts/build-apk.sh "$APP"
+      - name: Enable emulator access to KVM
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 660 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Run UI test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
+          script: python3 "apps/$APP/ui-test.py" "build/$APP.apk" "build/$APP-ui.json"
+      - name: Verify actual UI test count
+        run: python3 scripts/verify-ui-report.py "build/$APP-ui.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish UI test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-report-${{ inputs.app }}
+          path: build/${{ inputs.app }}-ui.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Publish tested APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ inputs.app }}
+          path: build/${{ inputs.app }}.apk
+          if-no-files-found: error
+          retention-days: 3
