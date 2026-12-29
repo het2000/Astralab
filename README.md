@@ -1,6 +1,6 @@
 # Astralab
 
-Приватне монорепо Android-застосунків. Перший застосунок — `apps/astra-android-smoke/` («Астра Тест»).
+Публічне монорепо Android-застосунків. Перший застосунок — `apps/astra-android-smoke/` («Астра Тест»).
 
 ## Додати застосунок
 
@@ -28,4 +28,31 @@ bash scripts/download-apks.sh <run-id>
 ./test-apk.sh /path/to/file.apk
 ```
 
-Скрипт завантажує APK у тимчасовий приватний prerelease, запускає ручний workflow, чекає на результат і прибирає реліз разом із його тегом. У разі помилки показує невдалий крок і коротку вибірку діагностики. Потрібні налаштований `gh` з Contents / Actions R/W та `python3`; APK не додається до Git. Запуск встановлює APK лише на CI-емулятор з увімкненою мережею та перевіряє відкриття видимого UI. Це не перевірка живого API або всіх функцій застосунку. Не передавай реальні ключі чи паролі.
+Скрипт завантажує APK у тимчасовий prerelease, запускає ручний workflow, чекає на результат і прибирає реліз разом із його тегом із перевіркою видалення. **Репозиторій і його релізи публічні:** прапорець `--allow-public-apk` дозволений лише за окремою явною згодою на публікацію конкретного APK. У разі помилки показується невдалий крок і коротка безпечна діагностика. Потрібні налаштований `gh` з Contents / Actions R/W та `python3`; APK не додається до Git. Встановлення відбувається лише на CI-емулятор з мережею, не на телефон. Поточний сценарій Car Battle із живим Groq описаний нижче; він не є повним тестуванням застосунку. Groq-ключ передається лише через Actions Secret `GROQ_API_KEY`, не через файл, dispatch input, APK або Release.
+
+## External Car Battle live-test scope
+
+The external APK workflow runs offline driver/schema regressions before starting
+an emulator. With `GROQ_API_KEY` in Actions Secrets, its single UI integration test
+also checks provider access, selects Groq / `openai/gpt-oss-20b` through Android
+controls, saves a fixed own-car time, leaves the opponent time blank, and requires
+a comparison result identifying both cars and preserving the fixed time. A direct
+HTTP probe alone is not a successful app comparison. The test uses a 1080×2400 px,
+360 dpi emulator viewport; it does not establish small-screen compatibility.
+
+Quick checks, without a device, APK or credentials:
+
+```sh
+python3 scripts/test_external_apk_geometry.py
+node --test scripts/test_llm_json_schema.js
+```
+
+`scripts/llm-json-schema.js` is an original, standalone compatibility helper for
+converting Gemini-style schema types/nullability to JSON Schema. It is not an APK
+builder and is not automatically injected into arbitrary APKs. Car Battle's
+original source project and signing key are not in this repository. A locally
+patched, QA-signed APK is a separate test input, not an official source build.
+Keep third-party app JavaScript and APK binaries out of Git; use only an explicitly
+authorized temporary release for the test, then verify release/tag cleanup.
+Neither these checks nor a passing single comparison constitute a full app,
+provider, vehicle-data-accuracy, security or physical-phone test.

@@ -127,6 +127,21 @@ class GeometryTests(unittest.TestCase):
             ('shell', 'input', 'text', '3.9')])
         self.assertNotIn(('shell', 'input', 'keyevent', 'KEYCODE_BACK'), inputs)
 
+    def test_key_field_scrolls_and_reacquires_hidden_editor(self):
+        hidden = node('[0,0][0,0]', **{'class': 'android.widget.EditText', 'password': 'true'})
+        visible = node('[16,300][304,340]', **{'class': 'android.widget.EditText', 'password': 'true'})
+        with patch.object(self.case, 'nodes', side_effect=[[hidden], [visible]]), \
+                patch.object(self.case, 'scroll_content') as scroll:
+            self.assertIs(self.case.key_field(), visible)
+        scroll.assert_called_once_with([hidden])
+
+    def test_key_field_fails_closed_when_never_visible(self):
+        hidden = node('[0,0][0,0]', **{'class': 'android.widget.EditText', 'password': 'true'})
+        with patch.object(self.case, 'nodes', return_value=[hidden]), \
+                patch.object(self.case, 'scroll_content'):
+            with self.assertRaisesRegex(AssertionError, 'Visible API key'):
+                self.case.key_field()
+
     def test_select_skips_label_and_scrolls_to_control(self):
         label = node('[16,100][304,120]', text='Провайдер ШІ',
                      **{'class': 'android.widget.TextView'})

@@ -187,6 +187,19 @@ class AndroidSmoke(unittest.TestCase):
             self.scroll_content(nodes)
         self.fail('Select control unavailable: '+label)
 
+    def key_field(self):
+        # WebView exposes off-screen editors with empty bounds. Reacquire the
+        # password editor after each scroll; never tap stale/hidden geometry.
+        for _ in range(12):
+            nodes = self.nodes()
+            fields = [n for n in nodes if n.get('class') == 'android.widget.EditText'
+                      and (n.get('password') == 'true' or 'API Key' in n.get('text', ''))
+                      and self.visible(n, nodes)]
+            if fields:
+                return fields[0]
+            self.scroll_content(nodes)
+        self.fail('Visible API key input unavailable')
+
     def enter(self, node, text):
         self.tap(node)
         # A long DEL key event does not reliably clear a prefilled WebView input.
@@ -239,10 +252,7 @@ class AndroidSmoke(unittest.TestCase):
         self.assertTrue(any('API Key (groq)' in n.get('text', '') for n in self.nodes()),
                         'Groq provider was not selected')
         # Password input may expose its hint in text, never output the dump.
-        fields = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText'
-                  and (n.get('password') == 'true' or 'API Key' in n.get('text', ''))]
-        self.assertTrue(fields, 'API key input unavailable')
-        self.enter(fields[0], key)
+        self.enter(self.key_field(), key)
         # Select an available model instead of the app default 120b.
         try:
             self.select_option('Модель groq', 'openai/gpt-oss-20b')
