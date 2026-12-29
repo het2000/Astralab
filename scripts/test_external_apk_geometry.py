@@ -83,6 +83,19 @@ class GeometryTests(unittest.TestCase):
         scroll.assert_called_once()
         tap.assert_called_once_with(visible)
 
+    def test_failure_diagnostics_do_not_print_input_values(self):
+        import io
+        secret_field = node('[16,200][304,240]', text='do-not-log-this-test-value')
+        target = node('[16,650][304,700]', text='CHECK result')
+        with patch.object(self.case, 'nodes', return_value=[secret_field, target]), \
+                patch.object(self.case, 'scroll_content'), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            with self.assertRaisesRegex(AssertionError, 'UI control not found'):
+                self.case.find('CHECK', scroll=True)
+        self.assertIn('UI geometry:', output.getvalue())
+        self.assertNotIn('do-not-log-this-test-value', output.getvalue())
+        self.assertNotIn('CHECK result', output.getvalue())
+
     def test_enter_selects_all_before_replacing_value(self):
         self.adb.side_effect = lambda *args: (
             b'Physical size: 320x640\n' if args == ('shell', 'wm', 'size') else b'')

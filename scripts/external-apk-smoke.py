@@ -116,7 +116,19 @@ class AndroidSmoke(unittest.TestCase):
                 return
             if scroll:
                 self.scroll_content(nodes)
-        # Public logs must not include arbitrary UI text, input values, or dumps.
+        # Whitelist geometry only: never print UI text, input values or dumps.
+        token = label.split()[0].casefold()
+        diagnostics = []
+        for n in nodes:
+            text = n.get('text', '')+' '+n.get('content-desc', '')
+            kind = ('target' if token in text.casefold() else
+                    'navigation' if 'Основна навігація' in text else
+                    'scrollable' if n.get('scrollable') == 'true' else
+                    'keyboard' if 'inputmethod' in n.get('package', '') else None)
+            if kind:
+                diagnostics.append({'kind': kind, 'bounds': self.bounds(n),
+                                    'clickable': n.get('clickable') == 'true'})
+        print('UI geometry:', label, self.viewport(), json.dumps(diagnostics[:24]), flush=True)
         self.fail(f'UI control not found: {label}')
 
     def select_option(self, label, option):
