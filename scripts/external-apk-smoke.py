@@ -52,44 +52,82 @@ class AndroidSmoke(unittest.TestCase):
         adb('shell', 'uiautomator', 'dump', DUMP)
         return list(ET.fromstring(adb('exec-out', 'cat', DUMP)).iter('node'))
 
+    @staticmethod
+    def bounds(node):
+        match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        return tuple(map(int, match.groups())) if match else None
+
+    def viewport(self):
+        output = adb('shell', 'wm', 'size').decode(errors='replace')
+        sizes = re.findall(r'(?:Physical|Override) size:\s*(\d+)x(\d+)', output)
+        self.assertTrue(sizes, 'Cannot determine emulator screen size')
+        width, height = map(int, sizes[-1])
+        self.assertTrue(width >= 100 and height >= 100, 'Invalid emulator screen size')
+        return width, height
+
+    def content_bottom(self, nodes, height):
+        bottom = height * 0.94
+        for node in nodes:
+            if 'Основна навігація' in (node.get('content-desc', '')+' '+node.get('text', '')):
+                bounds = self.bounds(node)
+                if bounds and 0 < bounds[1] < bottom:
+                    bottom = bounds[1]
+        return int(bottom)
+
+    def scroll_content(self, nodes=None):
+        width, height = self.viewport()
+        nodes = self.nodes() if nodes is None else nodes
+        bottom = self.content_bottom(nodes, height)
+        start, end = int(bottom * 0.88), int(bottom * 0.30)
+        self.assertGreater(start, end, 'No scrollable screen area')
+        adb('shell', 'input', 'swipe', str(width//2), str(start),
+            str(width//2), str(end), '400')
+        time.sleep(0.3)
+
+    def visible(self, node, nodes):
+        width, height = self.viewport()
+        bounds = self.bounds(node)
+        if not bounds:
+            return False
+        x1, y1, x2, y2 = bounds
+        return (0 <= x1 < x2 <= width and 0 <= y1 < y2 <=
+                self.content_bottom(nodes, height))
+
     def tap(self, node):
-        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        bounds = self.bounds(node)
         self.assertIsNotNone(bounds, 'UI control has no bounds')
-        x1, y1, x2, y2 = map(int, bounds.groups())
-        self.assertTrue(x2 > x1 and y2 > y1, 'UI control has empty bounds')
+        x1, y1, x2, y2 = bounds
+        width, height = self.viewport()
+        self.assertTrue(0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height,
+                        'UI control is outside the emulator screen')
         adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
         time.sleep(0.5)
 
     def find(self, label, scroll=False):
-        for attempt in range(7 if scroll else 1):
-            matches = [node for node in self.nodes()
+        for attempt in range(12 if scroll else 1):
+            nodes = self.nodes()
+            matches = [node for node in nodes
                        if label in node.get('text', '') or label in node.get('content-desc', '')]
+            if scroll:
+                matches = [node for node in matches if self.visible(node, nodes)]
             if matches:
-                # HTML select exposes its label, not its selected option.
                 node = next((n for n in matches if n.get('clickable') == 'true'), matches[-1])
-                bounds = list(map(int, re.findall(r'\d+', node.get('bounds', ''))))
-                nav = [n for n in self.nodes() if 'Основна навігація' in
-                       (n.get('content-desc', '')+' '+n.get('text', ''))]
-                bottom = int(re.findall(r'\d+', nav[0].get('bounds'))[1]) if nav else 1750
-                if scroll and len(bounds) == 4 and bounds[3] > bottom:
-                    # Accessibility includes controls clipped/covered by sticky navigation.
-                    adb('shell', 'input', 'swipe', '540', '1500', '540', '650', '400')
-                    continue
                 self.tap(node)
                 return
             if scroll:
-                adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
+                self.scroll_content(nodes)
         # Public logs must not include arbitrary UI text, input values, or dumps.
         self.fail(f'UI control not found: {label}')
 
     def select_option(self, label, option):
         # A WebView select has the same accessible name as its label. Choose
         # the View control, not the preceding TextView label.
-        for attempt in range(8):
-            controls = [n for n in self.nodes()
+        for attempt in range(12):
+            nodes = self.nodes()
+            controls = [n for n in nodes
                         if (n.get('text') == label or n.get('content-desc') == label)
                         and n.get('class') != 'android.widget.TextView'
-                        and n.get('bounds') not in ('', '[0,0][0,0]')]
+                        and self.visible(n, nodes)]
             if controls:
                 control = controls[-1]
                 print('Select control:', label, control.get('class'),
@@ -115,13 +153,14 @@ class AndroidSmoke(unittest.TestCase):
                 adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
                 time.sleep(0.5)
                 return
-            adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
+            self.scroll_content(nodes)
         self.fail('Select control unavailable: '+label)
 
     def enter(self, node, text):
         self.tap(node)
-        adb('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
-        adb('shell', 'input', 'keyevent', '--longpress', 'KEYCODE_DEL')
+        # A long DEL key event does not reliably clear a prefilled WebView input.
+        adb('shell', 'input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_A')
+        adb('shell', 'input', 'keyevent', 'KEYCODE_DEL')
         # Only test data / alphanumeric key; captured subprocess output is never logged.
         self.assertRegex(text, r'^[A-Za-z0-9_ ./+-]+$')
         adb('shell', 'input', 'text', text.replace(' ', '%s'))
