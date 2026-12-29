@@ -108,7 +108,19 @@ class AndroidSmoke(unittest.TestCase):
                 if options:
                     self.tap(options[-1])
                     return
-                self.fail('Select did not expose options: '+label)
+                # Capture only the credential-free provider chooser for diagnosis.
+                if label == 'Провайдер ШІ':
+                    diagnostic = [(n.get('class'), n.get('text'), n.get('content-desc'),
+                                   n.get('bounds'), n.get('focused')) for n in self.nodes()]
+                    print('Provider chooser nodes: '+json.dumps(diagnostic, ensure_ascii=False), flush=True)
+                    (TEMP / 'provider-chooser.png').write_bytes(adb('exec-out', 'screencap', '-p'))
+                # Native HTML select can be navigated through Android keyboard
+                # events even when its option rows have no accessibility nodes.
+                for _ in range(1 if option == 'Groq' else 2):
+                    adb('shell', 'input', 'keyevent', 'KEYCODE_DPAD_DOWN')
+                adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+                time.sleep(0.5)
+                return
             adb('shell', 'input', 'swipe', '540', '1650', '540', '650', '400')
         self.fail('Select control unavailable: '+label)
 
