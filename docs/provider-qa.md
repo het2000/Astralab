@@ -129,3 +129,13 @@ The original source project and proper signing workflow are still missing.
 These results were obtained locally, not by a new GitHub Actions run. They do
 not establish 120b account access, Gemini model availability, Android behavior,
 API performance under real overload, or vehicle-data correctness.
+
+## Later authorized Android live cycle
+
+The subsequent three-attempt cycle is documented in
+[live120b-android-qa.md](live120b-android-qa.md). Two independent 120b probes
+succeeded, but **no 120b Android comparison result was reached**. Real keyboard
+evidence exposed overlay/button-visibility and driver limitations. All runs
+finished, all temporary releases/tags were removed and verified 404, and no
+new APK was delivered to Download. Do not read the local-stage results above
+or the successful earlier 20b run as an Android 120b integration PASS.

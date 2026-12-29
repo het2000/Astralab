@@ -30,7 +30,7 @@ class AndroidSmoke(unittest.TestCase):
         # default 320 x 640 px profile is not representative of modern phones.
         adb('shell', 'wm', 'size', '1080x2400')
         adb('shell', 'wm', 'density', '360')
-        print('Emulator viewport: 1080x2400 px / density 360 (480 dp wide)', flush=True)
+        print('Requested emulator viewport: 1080x2400 px / density 360; measured profile follows after launch', flush=True)
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
         adb('shell', 'wm', 'dismiss-keyguard')
@@ -299,13 +299,17 @@ class AndroidSmoke(unittest.TestCase):
             time.sleep(1)
             record = self.safe_snapshot(label+'-ime')
             self.assertTrue(record['ime_shown'], 'Real Android keyboard did not open')
-            # Check scroll access with IME still open, without submitting a request.
+            # Collect button geometry without submitting. IMPORTANT: visible()
+            # currently excludes app navigation but not the overlay IME. These
+            # snapshots do NOT establish button reachability; compare them with
+            # real screenshot / window insets. Fix requires a separately tested
+            # IME-aware visibility predicate before treating this as a UI gate.
             for _ in range(3):
                 current = self.nodes()
                 if any('ПЕРЕВІРИТИ' in n.get('text', '') and self.visible(n, current) for n in current):
                     break
                 self.scroll_content()
-            self.safe_snapshot(label+'-ime-scrolled')
+            self.safe_snapshot(label+'-ime-button-check')
             self.hide_and_blur_test_input()
             # Return scroll to top before locating the next field.
             adb('shell', 'input', 'swipe', '1026', '500', '1026', '1800', '350')
