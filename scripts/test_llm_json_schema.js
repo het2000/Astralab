@@ -38,7 +38,7 @@ test('property names and enum values are not lowercased', () => {
 test('missing schema retains plain JSON compatibility', () => {
   assert.deepEqual(responseFormat(), { type: 'json_object' });
 });
-test('Groq response format carries the schema without imposing unsupported strict rules', () => {
+test('Groq response format retains best-effort mode and optional field semantics', () => {
   const result = responseFormat({ type: 'OBJECT', properties: { value: { type: 'NUMBER' } } });
   assert.equal(result.type, 'json_schema');
   assert.equal(result.json_schema.strict, false);

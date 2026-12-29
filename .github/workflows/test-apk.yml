@@ -7,6 +7,15 @@ on:
         description: Temporary APK release tag
         required: true
         type: string
+      provider:
+        description: 'groq = probe + Android integration; gemini = probe + launch smoke only'
+        type: choice
+        options: [groq, gemini, smoke]
+        default: groq
+      model:
+        description: 'Optional Groq override; explicit model required for Gemini (account access unverified)'
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -22,19 +31,22 @@ jobs:
     steps:
       - name: Report runner resources
         run: nproc && free -h
-      - name: Verify Groq secret is configured
+      - name: Verify only selected provider secret is configured
         env:
-          TEST_KEY: ${{ secrets.GROQ_API_KEY }}
+          PROVIDER: ${{ inputs.provider }}
+          MODEL: ${{ inputs.model }}
+          TEST_KEY: ${{ inputs.provider == 'groq' && secrets.GROQ_API_KEY || inputs.provider == 'gemini' && secrets.GEMINI_API_KEY || '' }}
         run: |
-          if [[ -z "$TEST_KEY" ]]; then echo 'GROQ_API_KEY secret is missing' >&2; exit 1; fi
-          printf '::add-mask::%s\n' "$TEST_KEY"
+          if [[ "$PROVIDER" != smoke && -z "$TEST_KEY" ]]; then echo 'Selected provider secret is missing' >&2; exit 1; fi
+          if [[ "$PROVIDER" == gemini && -z "$MODEL" ]]; then echo 'Explicit Gemini model required' >&2; exit 1; fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Run offline UI driver and schema regression tests
         run: |
           python3 scripts/test_external_apk_geometry.py
-          node --test scripts/test_llm_json_schema.js
+          node --test scripts/test_llm_json_schema.js scripts/test_llm_retry.js
+          python3 scripts/test_llm_provider_probe.py
       - name: Verify x64 runner and expose preinstalled Android SDK
         id: sdk
         run: |
@@ -96,7 +108,9 @@ jobs:
           key: ${{ steps.avd-cache.outputs.cache-primary-key }}
       - name: Run external APK UI smoke test
         env:
-          TEST_GROQ_KEY: ${{ secrets.GROQ_API_KEY }}
+          TEST_PROVIDER: ${{ inputs.provider }}
+          TEST_MODEL: ${{ inputs.model }}
+          TEST_API_KEY: ${{ inputs.provider == 'groq' && secrets.GROQ_API_KEY || inputs.provider == 'gemini' && secrets.GEMINI_API_KEY || '' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

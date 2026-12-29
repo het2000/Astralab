@@ -60,7 +60,7 @@ async def run(root):
                         await page.locator('input').nth(1).fill(time)
                         await page.locator('label').filter(has_text='Провайдер ШІ').locator('select').select_option('groq')
                         await page.locator('input[type=password]').first.fill('FAKE_TEST_ONLY')
-                        await page.locator('label').filter(has_text='Модель groq').locator('select').select_option('openai/gpt-oss-20b')
+                        await page.locator('label').filter(has_text='Модель groq').locator('select').select_option('openai/gpt-oss-120b')
                         await save()
                     async def battle(name='Audi RS5 synthetic', time=''):
                         await click('Бій')
@@ -135,11 +135,15 @@ async def run(root):
                     elif scenario == 4:
                         await configured()
                         await battle()
-                        for status in [401, 429, 500]:
+                        bounded_retry = await page.evaluate("typeof window.carBattleRetryRequest === 'function'")
+                        for status in [400, 401, 429, 500, 503]:
+                            before = len(calls)
                             mode.update(status=status)
                             await compare()
                             await error(f'HTTP {status}')
-                        assert len(calls) == 3
+                            expected = 3 if bounded_retry and status in [429, 500, 503] else 1
+                            assert len(calls) - before == expected
+                        assert len(calls) == (11 if bounded_retry else 5)
                         assert (await settings())['myTime'] == 3.9
                     elif scenario == 5:
                         await configured()
@@ -165,6 +169,7 @@ async def run(root):
                         await expect(page.locator('input').nth(1)).to_have_value('3.9')
                         saved = await settings()
                         assert saved['myTime'] == 3.9 and saved['timeSource'] == 'manual'
+                    assert all(call['model'] == 'openai/gpt-oss-120b' for call in calls)
                     assert not unexpected, f'Unexpected external request (blocked): {unexpected}'
                     assert not errors, f'Uncaught page errors: {errors}'
                     print(f'PASS scenario {scenario}; mocked Groq requests={len(calls)}; live requests=0', flush=True)

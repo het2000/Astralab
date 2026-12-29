@@ -34,7 +34,7 @@ bash scripts/download-apks.sh <run-id>
 
 The external APK workflow runs offline driver/schema regressions before starting
 an emulator. With `GROQ_API_KEY` in Actions Secrets, its single UI integration test
-also checks provider access, selects Groq / `openai/gpt-oss-20b` through Android
+also checks provider access, now prefers Groq / `openai/gpt-oss-120b` through Android
 controls, saves a fixed own-car time, leaves the opponent time blank, and requires
 a comparison result identifying both cars and preserving the fixed time. A direct
 HTTP probe alone is not a successful app comparison. The test uses a 1080×2400 px,
@@ -81,8 +81,29 @@ python3 scripts/test_car_browser_edges.py /path/to/private/qa-web-root
 
 Six scenario groups cover blank/whitespace car inputs; invalid/boundary/empty
 and comma/dot times; switching Google search off and returning to Groq;
-HTTP 401/429/500; malformed outer/inner JSON and invalid field types; manual-time
+HTTP 400/401/429/500/503 with per-status retry-count assertions when the private retry helper is present; malformed outer/inner JSON and invalid field types; manual-time
 confirmation, comparison and reload persistence. External traffic is intercepted
 at browser-context level; only mocked Groq responses are supplied and all other
 external requests are blocked and fail the test. This is browser QA, not Android,
 live API, arbitrary-car-name validation, or evidence of vehicle-data accuracy.
+
+### Provider configuration stage (local only, 2026-12-29)
+
+The manual external-APK workflow has a `provider` choice: `groq` (HTTP probe plus
+Android app integration), `gemini` (HTTP probe plus launch smoke **only**, not
+Gemini Android integration), or `smoke` (no provider key). Only the selected
+provider's Actions Secret is required/injected: `GROQ_API_KEY` or
+`GEMINI_API_KEY`. Gemini requires an explicit `model` input: no account model
+availability is assumed. Groq defaults to `openai/gpt-oss-120b`; a model override
+is optional. There is no silent downgrade to 20b on access/quota errors.
+`test-apk.sh` still uses the workflow defaults; it does not expose these new
+provider/model choices as shell arguments. A future Gemini run would need a
+separately authorized manual dispatch with those choices.
+
+No new Actions or live provider calls were made for this configuration stage.
+The earlier successful live run above used **20b**, not 120b. Offline checks do
+not confirm either new-model access or the Gemini Secret. Secret-name listing
+was attempted but denied (GitHub HTTP 403); no secret values were read.
+
+See [provider QA policy and official references](docs/provider-qa.md) for model
+selection, structured-output mode, bounded retry behavior and private APK limits.

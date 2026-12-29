@@ -3,11 +3,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import urllib.request
-import urllib.error
 import time
 import unittest
 import xml.etree.ElementTree as ET
+from llm_provider_probe import GROQ_MODEL, probe
 
 TEMP = Path(os.environ['RUNNER_TEMP'])
 PACKAGE = os.environ['APK_PACKAGE']
@@ -48,7 +47,12 @@ class AndroidSmoke(unittest.TestCase):
             time.sleep(2)
         else:
             self.fail('No visible text or accessibility label from the app after launch')
-        if os.environ.get('TEST_GROQ_KEY'):
+        provider = os.environ.get('TEST_PROVIDER', 'groq')
+        if provider == 'gemini':
+            # Explicitly probe-only for Gemini; not an Android API integration claim.
+            probe('gemini', os.environ['TEST_API_KEY'], os.environ['TEST_MODEL'])
+            print('Gemini HTTP probe passed; Android checked only for launch UI', flush=True)
+        elif provider == 'groq' and (os.environ.get('TEST_API_KEY') or os.environ.get('TEST_GROQ_KEY')):
             self.run_groq_checks()
 
     def nodes(self):
@@ -214,31 +218,13 @@ class AndroidSmoke(unittest.TestCase):
             adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
     def run_groq_checks(self):
-        key = os.environ['TEST_GROQ_KEY']
-        request = urllib.request.Request(
-            'https://api.groq.com/openai/v1/chat/completions',
-            data=json.dumps({'model': 'openai/gpt-oss-20b',
-                'messages': [{'role': 'user', 'content': 'Reply with exactly OK'}],
-                'max_completion_tokens': 256}).encode(),
-            headers={'Authorization': 'Bearer '+key, 'Content-Type': 'application/json',
-                     'User-Agent': 'Astralab-QA/1.0'})
-        try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                answer = json.load(response)
-            self.assertTrue(answer.get('choices'), 'Groq returned no choices')
-        except urllib.error.HTTPError as error:
-            body = error.read(8192).decode(errors='replace')
-            reason = 'provider access denied'
-            if '1010' in body or 'cloudflare' in body.lower():
-                reason = 'edge protection rejected the HTTP client'
-            elif 'invalid_api_key' in body:
-                reason = 'invalid_api_key'
-            elif 'model_not_found' in body:
-                reason = 'model_not_found'
-            self.fail(f'Groq HTTP status {error.code}; {reason}')
-        except (urllib.error.URLError, TimeoutError):
-            self.fail('Groq network request failed')
-        print('Groq live request: HTTP 200; model openai/gpt-oss-20b', flush=True)
+        key = os.environ.get('TEST_API_KEY') or os.environ['TEST_GROQ_KEY']
+        model = os.environ.get('TEST_MODEL') or GROQ_MODEL
+        probe('groq', key, model)
+        print('Groq HTTP probe passed; preferred model selected for UI', flush=True)
+        self.configure_groq_ui(key, model)
+
+    def configure_groq_ui(self, key, model):
         # Configure the app through real Android UI, without changing its code.
         editable = [n for n in self.nodes() if n.get('class') == 'android.widget.EditText']
         if not any('Volkswagen' in n.get('text', '') for n in editable):
@@ -253,9 +239,9 @@ class AndroidSmoke(unittest.TestCase):
                         'Groq provider was not selected')
         # Password input may expose its hint in text, never output the dump.
         self.enter(self.key_field(), key)
-        # Select an available model instead of the app default 120b.
+        # Prefer 120b; access is established only by an explicitly authorized probe.
         try:
-            self.select_option('Модель groq', 'openai/gpt-oss-20b')
+            self.select_option('Модель groq', model)
         except AssertionError:
             self.fail('Groq model selector unavailable')
         self.find('ЗБЕРЕГТИ ГАРАЖ', scroll=True)
@@ -268,9 +254,9 @@ class AndroidSmoke(unittest.TestCase):
         self.assertGreaterEqual(len(fields), 2, 'Optional opponent time field unavailable')
         self.assertIn(fields[1].get('text', ''), ('', 'Залиште порожнім для оцінки ШІ'),
                       'Opponent time must remain blank to require a live API lookup')
-        print('App configured: Groq / openai/gpt-oss-20b; opponent time blank', flush=True)
+        print('App configured: Groq / selected model; opponent time blank', flush=True)
         self.find('ПЕРЕВІРИТИ 0–100', scroll=True, keyboard=True)
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             text = ' '.join(n.get('text', '') for n in self.nodes())
             if 'РЕЗУЛЬТАТ ПОРІВНЯННЯ' in text.upper():
@@ -280,7 +266,7 @@ class AndroidSmoke(unittest.TestCase):
                 print('App comparison UI: result shown for BMW M3 vs Audi RS5; fixed own time 3.9 s', flush=True)
                 return
             time.sleep(3)
-        self.fail('App did not show a comparison result within 90 seconds')
+        self.fail('App did not show a comparison result within 120 seconds')
 
 
 if __name__ == '__main__':
