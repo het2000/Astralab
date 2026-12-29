@@ -47,6 +47,11 @@ class AndroidSmoke(unittest.TestCase):
             time.sleep(2)
         else:
             self.fail('No visible text or accessibility label from the app after launch')
+        # A cached AVD can finish restoring display overrides during launch.
+        adb('shell', 'wm', 'size', '1080x2400')
+        adb('shell', 'wm', 'density', '360')
+        time.sleep(2)
+        self.assertEqual(self.viewport(), (1080, 2400), 'Phone profile did not stabilize')
         provider = os.environ.get('TEST_PROVIDER', 'groq')
         if provider == 'gemini':
             # Explicitly probe-only for Gemini; not an Android API integration claim.
@@ -241,7 +246,7 @@ class AndroidSmoke(unittest.TestCase):
         window = adb('shell', 'dumpsys', 'window', 'windows').decode(errors='replace')
         # Strict geometry-only extraction: no editor info, text or credentials.
         lines = [line.strip() for line in window.splitlines()
-                 if any(t in line for t in ('mFrame=', 'mDisplayFrame=', 'mContentFrame=', 'mVisibleFrame=', 'mGivenContentInsets=', 'mGivenVisibleInsets=', 'type=ime', 'type=statusBars', 'type=navigationBars'))]
+                 if any(t in line for t in ('mFrame=', 'Frames:', 'mWindowFrames=', 'mDisplayFrame=', 'mContentFrame=', 'mVisibleFrame=', 'mGivenContentInsets=', 'mGivenVisibleInsets=', 'type=ime', 'type=statusBars', 'type=navigationBars'))]
         record = dict(viewport=self.viewport(), density=360, nodes=geometry,
                       ime_shown=('mInputShown=true' in ime or 'isInputViewShown=true' in ime),
                       window_geometry=lines)
@@ -249,6 +254,21 @@ class AndroidSmoke(unittest.TestCase):
         (out / (label+'.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
         print('Safe pre-secret keyboard snapshot:', label, 'IME shown:', record['ime_shown'], flush=True)
         return record
+
+    def hide_and_blur_test_input(self):
+        ime = adb('shell', 'dumpsys', 'input_method').decode(errors='replace')
+        if 'mInputShown=true' in ime or 'isInputViewShown=true' in ime:
+            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(1)
+        # App intentionally hides navigation while an editor retains focus.
+        # Move real keyboard focus to a non-editor; no JS / a11y injection.
+        for _ in range(5):
+            nodes = self.nodes()
+            if not any(n.get('focused') == 'true' and n.get('class') == 'android.widget.EditText' for n in nodes):
+                break
+            adb('shell', 'input', 'keyevent', 'KEYCODE_TAB')
+            time.sleep(0.4)
+        time.sleep(0.5)
 
     def keyboard_checks_before_secret(self):
         # Real Android IME from tapped inputs, distinct from a11y text injection.
@@ -260,7 +280,7 @@ class AndroidSmoke(unittest.TestCase):
             time.sleep(1)
             record = self.safe_snapshot(label+'-ime')
             self.assertTrue(record['ime_shown'], 'Real Android keyboard did not open')
-            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+            self.hide_and_blur_test_input()
         self.find('Бій')
         self.find('Вручну', scroll=True)
         for index, label in ((0, 'opponent-name'), (1, 'opponent-time')):
@@ -271,11 +291,12 @@ class AndroidSmoke(unittest.TestCase):
             self.assertTrue(record['ime_shown'], 'Real Android keyboard did not open')
             # Check scroll access with IME still open, without submitting a request.
             for _ in range(3):
-                if any('ПЕРЕВІРИТИ' in n.get('text', '') and self.visible(n, self.nodes()) for n in self.nodes()):
+                current = self.nodes()
+                if any('ПЕРЕВІРИТИ' in n.get('text', '') and self.visible(n, current) for n in current):
                     break
                 self.scroll_content()
             self.safe_snapshot(label+'-ime-scrolled')
-            adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+            self.hide_and_blur_test_input()
             # Return scroll to top before locating the next field.
             adb('shell', 'input', 'swipe', '1026', '500', '1026', '1800', '350')
         self.safe_snapshot('battle-ime-hidden')

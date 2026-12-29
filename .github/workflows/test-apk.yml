@@ -121,7 +121,7 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -cores 4 -memory 4096 -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim -accel on
+          emulator-options: -cores 4 -memory 4096 -skin 1080x2400 -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim -accel on
           script: python3 scripts/external-apk-smoke.py
       - name: Verify actual UI test count
         run: python3 scripts/verify-ui-report.py "$RUNNER_TEMP/external-apk-ui.json" | tee -a "$GITHUB_STEP_SUMMARY"
