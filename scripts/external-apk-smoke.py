@@ -23,8 +23,14 @@ class AndroidSmoke(unittest.TestCase):
         # No Internet access or accounts for an APK supplied from outside CI.
         adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
         adb('shell', 'svc', 'wifi', 'disable')
-        adb('shell', 'svc', 'data', 'disable')
         self.assertEqual(adb('shell', 'settings', 'get', 'global', 'airplane_mode_on').strip(), b'1')
+        self.assertEqual(adb('shell', 'settings', 'get', 'global', 'wifi_on').strip(), b'0')
+        # An emulator without a usable SIM can reject `svc data disable`.
+        # Verify the result we actually need before installing the APK: no default routes.
+        for family in ('-4', '-6'):
+            routes = adb('shell', 'ip', family, 'route', 'show', 'table', 'all')
+            self.assertFalse(any(line.startswith(b'default ') for line in routes.splitlines()),
+                             f'Emulator still has a {family} default route')
         self.assertIn(b'Success', adb('install', str(TEMP / 'input.apk')))
         adb('shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
         deadline = time.monotonic() + 45
